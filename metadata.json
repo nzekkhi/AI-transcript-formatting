@@ -1,0 +1,6 @@
+{
+  "name": "TranscriptPress",
+  "description": "Format AI-generated transcripts into clean Microsoft Word and Google Docs .docx files with bold speaker labels, automatic header and footer removal, and interactive find-and-replace checkboxes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
