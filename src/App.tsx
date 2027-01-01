@@ -262,7 +262,8 @@ export default function App() {
                   <div className="font-semibold text-ink">Speaker labels</div>
                   <p className="text-ink-muted mt-1 leading-relaxed">
                     <span className="font-mono text-ink-secondary">Speaker 1 (00:12):</span> becomes{' '}
-                    <strong className="text-ink">Speaker 1:</strong> inline.
+                    <strong className="text-ink">Speaker 1:</strong> inline, merging consecutive
+                    same-speaker blocks into one paragraph.
                   </p>
                 </div>
                 <div>

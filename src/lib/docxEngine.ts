@@ -314,19 +314,48 @@ function buildParsedTranscript(
           : `${parsed.speakerName}${parsed.separator ?? ':'}`;
       }
 
-      if (parsed.rest) {
-        sameLineCount++;
+      const appendOrMergeSpeaker = (
+        speakerName: string,
+        rawSpeakerLine: string,
+        rawLine: string,
+        body: string,
+        timestamp?: string,
+        separator?: string
+      ) => {
+        const prev = utterances[utterances.length - 1];
+        if (
+          prev &&
+          prev.kind === 'speaker' &&
+          prev.speakerName &&
+          prev.speakerName.trim().toLowerCase() === speakerName.trim().toLowerCase()
+        ) {
+          prev.body = [prev.body, body].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+          prev.rawLine = [prev.rawLine, rawLine].filter(Boolean).join('\n');
+          return;
+        }
         utterances.push({
           id: `u-${utterances.length}`,
           index: utterances.length,
           kind: 'speaker',
-          rawLine: line.text,
-          rawSpeakerLine: `${parsed.speakerName}${parsed.timestamp ? ` (${parsed.timestamp})` : ''}${parsed.separator ?? ':'}`,
-          speakerName: parsed.speakerName,
-          timestamp: parsed.timestamp,
-          separator: parsed.separator ?? ':',
-          body: parsed.rest,
+          rawLine,
+          rawSpeakerLine,
+          speakerName,
+          timestamp,
+          separator: separator ?? ':',
+          body,
         });
+      };
+
+      if (parsed.rest) {
+        sameLineCount++;
+        appendOrMergeSpeaker(
+          parsed.speakerName,
+          `${parsed.speakerName}${parsed.timestamp ? ` (${parsed.timestamp})` : ''}${parsed.separator ?? ':'}`,
+          line.text,
+          parsed.rest,
+          parsed.timestamp,
+          parsed.separator ?? ':'
+        );
       } else {
         // Speaker label sits on its own line — grab following non-speaker line(s)
         separateLineCount++;
@@ -341,17 +370,14 @@ function buildParsedTranscript(
         }
         i = j - 1;
         const body = nextLines.join(' ').replace(/\s+/g, ' ').trim();
-        utterances.push({
-          id: `u-${utterances.length}`,
-          index: utterances.length,
-          kind: 'speaker',
-          rawLine: [line.text, ...nextLines].join('\n'),
-          rawSpeakerLine: line.text,
-          speakerName: parsed.speakerName,
-          timestamp: parsed.timestamp,
-          separator: parsed.separator ?? ':',
+        appendOrMergeSpeaker(
+          parsed.speakerName,
+          line.text,
+          [line.text, ...nextLines].join('\n'),
           body,
-        });
+          parsed.timestamp,
+          parsed.separator ?? ':'
+        );
       }
     } else if (utterances.length > 0 && utterances[utterances.length - 1].kind === 'speaker') {
       const prev = utterances[utterances.length - 1];

@@ -141,10 +141,7 @@ export function DocumentSheet({
                 ))}
               {sourceDoc.utterances.slice(0, 60).map((utt) => (
                 <div key={utt.id}>
-                  {utt.rawSpeakerLine && (
-                    <div className="text-ink font-medium">{utt.rawSpeakerLine}</div>
-                  )}
-                  <p className="leading-relaxed">{utt.body}</p>
+                  <p className="leading-relaxed whitespace-pre-line">{utt.rawLine}</p>
                 </div>
               ))}
               {sourceDoc.utterances.length > 60 && (
