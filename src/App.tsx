@@ -1,69 +1,87 @@
-import { useCallback, useEffect, useState } from 'react';
-import { TopBar, WorkspaceTab } from './components/TopBar';
-import { ControlRail } from './components/ControlRail';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Download, FileText, Share2, Upload } from 'lucide-react';
+import { TopBar } from './components/TopBar';
 import { DocumentSheet, PreviewMode } from './components/DocumentSheet';
-import { ReviewTable } from './components/ReviewTable';
-import { FilesView } from './components/FilesView';
-import { OfflineNotice } from './components/AndroidInstallCard';
+import { AndroidInstallCard, OfflineNotice } from './components/AndroidInstallCard';
 import {
+  ExportFont,
+  ExportFontSize,
   FormattingOptions,
   ParsedTranscript,
   ReplacementOccurrence,
-  ReplacementRuleId,
 } from './lib/transcriptTypes';
 import {
   buildExportFileName,
+  canShareDocxFile,
   downloadBlob,
   findReplacementOccurrences,
   generateCompatibleDocx,
-  parseTextContent,
   parseUploadedFile,
   shareDocxFile,
 } from './lib/docxEngine';
 
-const PREFS_STORAGE_KEY = 'transcriptpress:prefs:v1';
+const PREFS_STORAGE_KEY = 'transcriptpress:font-prefs:v2';
 
-const DEFAULT_OPTIONS: FormattingOptions = {
-  stripTimestamps: true,
-  boldSpeakerLabels: true,
-  removeXmlHeadersFooters: true,
-  removeInlineBoilerplate: true,
-  sameLineSpeaker: true,
-  labelSeparator: ':',
-  fontFamily: 'Arial',
-  fontSize: 11,
-};
+const FONT_OPTIONS: ExportFont[] = ['Arial', 'Calibri', 'Times New Roman', 'Georgia'];
+const SIZE_OPTIONS: ExportFontSize[] = [10, 11, 12];
 
-function loadSavedOptions(): FormattingOptions {
+interface FontPrefs {
+  fontFamily: ExportFont;
+  fontSize: ExportFontSize;
+}
+
+function loadFontPrefs(): FontPrefs {
   try {
     const raw = localStorage.getItem(PREFS_STORAGE_KEY);
-    if (!raw) return DEFAULT_OPTIONS;
-    const parsed = JSON.parse(raw) as Partial<FormattingOptions>;
-    return { ...DEFAULT_OPTIONS, ...parsed };
+    if (!raw) return { fontFamily: 'Arial', fontSize: 11 };
+    const parsed = JSON.parse(raw) as Partial<FontPrefs>;
+    return {
+      fontFamily:
+        parsed.fontFamily && FONT_OPTIONS.includes(parsed.fontFamily)
+          ? parsed.fontFamily
+          : 'Arial',
+      fontSize:
+        parsed.fontSize && SIZE_OPTIONS.includes(parsed.fontSize)
+          ? parsed.fontSize
+          : 11,
+    };
   } catch {
-    return DEFAULT_OPTIONS;
+    return { fontFamily: 'Arial', fontSize: 11 };
   }
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('editor');
-  const [previewMode, setPreviewMode] = useState<PreviewMode>('formatted');
-  const [mobileEditorPane, setMobileEditorPane] = useState<'controls' | 'preview'>('preview');
-  const [options, setOptions] = useState<FormattingOptions>(loadSavedOptions);
-
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [fontPrefs, setFontPrefs] = useState<FontPrefs>(loadFontPrefs);
   const [sourceDoc, setSourceDoc] = useState<ParsedTranscript | null>(null);
-  const [referenceDoc, setReferenceDoc] = useState<ParsedTranscript | null>(null);
   const [occurrences, setOccurrences] = useState<ReplacementOccurrence[]>([]);
-  const [activeOccurrenceId, setActiveOccurrenceId] = useState<string | null>(null);
-
-  const [isLoadingInitial, setIsLoadingInitial] = useState(true);
-  const [isExportingSource, setIsExportingSource] = useState(false);
-  const [isExportingRef, setIsExportingRef] = useState(false);
+  const [previewMode, setPreviewMode] = useState<PreviewMode>('formatted');
+  const [isDragging, setIsDragging] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const showToast = useCallback((message: string) => {
-    setToastMessage(message);
-  }, []);
+  const canShare = canShareDocxFile();
+
+  const options: FormattingOptions = {
+    stripTimestamps: true,
+    boldSpeakerLabels: true,
+    removeXmlHeadersFooters: true,
+    removeInlineBoilerplate: true,
+    sameLineSpeaker: true,
+    labelSeparator: ':',
+    fontFamily: fontPrefs.fontFamily,
+    fontSize: fontPrefs.fontSize,
+  };
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(fontPrefs));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [fontPrefs]);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -71,374 +89,349 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toastMessage]);
 
-  useEffect(() => {
+  const handleImportFile = useCallback(async (file: File) => {
+    setErrorMessage(null);
+    setIsImporting(true);
     try {
-      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(options));
-    } catch {
-      // Ignore storage quota issues
-    }
-  }, [options]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadInitialSamples = async () => {
-      try {
-        const [csaRes, dampRes] = await Promise.all([
-          fetch('/assets/aistudio/csa_a336809f'),
-          fetch('/assets/aistudio/damp_b1543f33'),
-        ]);
-
-        if (cancelled) return;
-
-        if (csaRes.ok) {
-          const csaText = await csaRes.text();
-          const parsedSource = await parseTextContent('csa.docx', csaText);
-          if (!cancelled) {
-            setSourceDoc(parsedSource);
-            setOccurrences(findReplacementOccurrences(parsedSource));
-          }
-        }
-
-        if (dampRes.ok) {
-          const dampText = await dampRes.text();
-          const parsedRef = await parseTextContent('damp.docx', dampText);
-          if (!cancelled) {
-            setReferenceDoc(parsedRef);
-          }
-        }
-      } catch {
-        // Leave empty upload state gracefully if assets are unavailable
-      } finally {
-        if (!cancelled) setIsLoadingInitial(false);
-      }
-    };
-
-    void loadInitialSamples();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const handleUpdateOptions = useCallback((patch: Partial<FormattingOptions>) => {
-    setOptions((prev) => ({ ...prev, ...patch }));
-  }, []);
-
-  const handleUploadSource = useCallback(
-    async (file: File) => {
-      try {
-        const parsed = await parseUploadedFile(file);
-        setSourceDoc(parsed);
-        const found = findReplacementOccurrences(parsed);
-        setOccurrences(found);
-        setActiveOccurrenceId(null);
-        setPreviewMode('formatted');
-        setMobileEditorPane('preview');
-        showToast(
-          `Loaded ${file.name} · ${parsed.strippedSections.length} headers/footers stripped · ${found.length} matches found`
+      const parsed = await parseUploadedFile(file);
+      if (parsed.utterances.length === 0) {
+        setErrorMessage(
+          `No readable transcript text was found in "${file.name}". Please import a .docx or text transcript.`
         );
-      } catch {
-        showToast(`Could not read ${file.name}. Please upload a valid .docx or text file.`);
+        return;
       }
+      // Every exact case-sensitive occurrence is enabled automatically upon import.
+      const found = findReplacementOccurrences(parsed).map((occ) => ({
+        ...occ,
+        enabled: true,
+      }));
+      setSourceDoc(parsed);
+      setOccurrences(found);
+      setPreviewMode('formatted');
+      setToastMessage(
+        `Formatted ${file.name} · ${parsed.strippedSections.length} headers/footers removed · ${found.length} replacements applied`
+      );
+    } catch {
+      setErrorMessage(
+        `Could not read "${file.name}". Please make sure it is a valid .docx or text file.`
+      );
+    } finally {
+      setIsImporting(false);
+    }
+  }, []);
+
+  const triggerFilePicker = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleDrop = useCallback(
+    (e: React.DragEvent<HTMLElement>) => {
+      e.preventDefault();
+      setIsDragging(false);
+      const file = e.dataTransfer.files?.[0];
+      if (file) void handleImportFile(file);
     },
-    [showToast]
+    [handleImportFile]
   );
 
-  const handleUploadReference = useCallback(
-    async (file: File) => {
-      try {
-        const parsed = await parseUploadedFile(file);
-        setReferenceDoc(parsed);
-        setOptions((prev) => ({
-          ...prev,
-          boldSpeakerLabels: parsed.profile.hasBoldSpeakerLabels,
-          sameLineSpeaker: parsed.profile.sameLineSpeaker,
-          labelSeparator: parsed.profile.labelSeparator,
-        }));
-        showToast(`Applied speaker format from ${file.name}.`);
-      } catch {
-        showToast(`Could not read ${file.name}. Please upload a valid .docx or text file.`);
-      }
-    },
-    [showToast]
-  );
-
-  const handleToggleOccurrence = useCallback((id: string) => {
-    setOccurrences((prev) =>
-      prev.map((occ) => (occ.id === id ? { ...occ, enabled: !occ.enabled } : occ))
-    );
-  }, []);
-
-  const handleToggleRuleGroup = useCallback((ruleId: ReplacementRuleId, enabled: boolean) => {
-    setOccurrences((prev) =>
-      prev.map((occ) => (occ.ruleId === ruleId ? { ...occ, enabled } : occ))
-    );
-  }, []);
-
-  const handleToggleAllOccurrences = useCallback((enabled: boolean) => {
-    setOccurrences((prev) => prev.map((occ) => ({ ...occ, enabled })));
-  }, []);
-
-  const handleToggleRestoreSection = useCallback((sectionId: string) => {
-    setSourceDoc((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        strippedSections: prev.strippedSections.map((sec) =>
-          sec.id === sectionId ? { ...sec, restore: !sec.restore } : sec
-        ),
-      };
-    });
-  }, []);
-
-  const handleJumpToOccurrence = useCallback(
-    (occ: ReplacementOccurrence) => {
-      setActiveOccurrenceId(occ.id);
-      if (previewMode === 'reference') {
-        setPreviewMode('formatted');
-      }
-      setMobileEditorPane('preview');
-    },
-    [previewMode]
-  );
-
-  const handleInspectInEditor = useCallback((occ: ReplacementOccurrence) => {
-    setActiveTab('editor');
-    setPreviewMode('formatted');
-    setMobileEditorPane('preview');
-    setActiveOccurrenceId(occ.id);
-  }, []);
-
-  const buildSourceBlob = useCallback(async () => {
+  const buildOutputDocx = useCallback(async () => {
     if (!sourceDoc) return null;
-    const blob = await generateCompatibleDocx(sourceDoc, options, occurrences, true);
+    const blob = await generateCompatibleDocx(sourceDoc, options, occurrences, false);
     const outName = buildExportFileName(sourceDoc.fileName, '-formatted');
     return { blob, outName };
   }, [sourceDoc, options, occurrences]);
 
-  const buildReferenceBlob = useCallback(async () => {
-    if (!referenceDoc) return null;
-    const refOptions: FormattingOptions = {
-      ...options,
-      stripTimestamps: true,
-      boldSpeakerLabels: referenceDoc.profile.hasBoldSpeakerLabels,
-      sameLineSpeaker: referenceDoc.profile.sameLineSpeaker,
-      labelSeparator: referenceDoc.profile.labelSeparator,
-      removeXmlHeadersFooters: true,
-      removeInlineBoilerplate: true,
-    };
-    const blob = await generateCompatibleDocx(referenceDoc, refOptions, [], false);
-    const outName = buildExportFileName(referenceDoc.fileName, '-compatible');
-    return { blob, outName };
-  }, [referenceDoc, options]);
-
-  const handleDownloadSource = useCallback(async () => {
+  const handleDownload = useCallback(async () => {
     if (!sourceDoc) return;
-    setIsExportingSource(true);
+    setIsExporting(true);
     try {
-      const result = await buildSourceBlob();
+      const result = await buildOutputDocx();
       if (!result) return;
       downloadBlob(result.blob, result.outName);
-      showToast(`Downloaded ${result.outName}`);
+      setToastMessage(`Downloaded ${result.outName}`);
     } catch {
-      showToast('Failed to export .docx file.');
+      setErrorMessage('Could not generate the .docx file. Please try again.');
     } finally {
-      setIsExportingSource(false);
+      setIsExporting(false);
     }
-  }, [sourceDoc, buildSourceBlob, showToast]);
+  }, [sourceDoc, buildOutputDocx]);
 
-  const handleShareSource = useCallback(async () => {
+  const handleShare = useCallback(async () => {
     if (!sourceDoc) return;
-    setIsExportingSource(true);
+    setIsExporting(true);
     try {
-      const result = await buildSourceBlob();
+      const result = await buildOutputDocx();
       if (!result) return;
       const status = await shareDocxFile(result.blob, result.outName);
-      if (status === 'shared') showToast(`Shared ${result.outName}`);
-      else if (status === 'unsupported') {
+      if (status === 'shared') {
+        setToastMessage(`Shared ${result.outName}`);
+      } else if (status === 'unsupported') {
         downloadBlob(result.blob, result.outName);
-        showToast(`Downloaded ${result.outName}`);
+        setToastMessage(`Downloaded ${result.outName}`);
       }
     } catch {
-      showToast('Could not share .docx file.');
+      setErrorMessage('Could not share the .docx file.');
     } finally {
-      setIsExportingSource(false);
+      setIsExporting(false);
     }
-  }, [sourceDoc, buildSourceBlob, showToast]);
+  }, [sourceDoc, buildOutputDocx]);
 
-  const handleDownloadReference = useCallback(async () => {
-    if (!referenceDoc) return;
-    setIsExportingRef(true);
-    try {
-      const result = await buildReferenceBlob();
-      if (!result) return;
-      downloadBlob(result.blob, result.outName);
-      showToast(`Downloaded ${result.outName}`);
-    } catch {
-      showToast('Failed to export reference .docx file.');
-    } finally {
-      setIsExportingRef(false);
-    }
-  }, [referenceDoc, buildReferenceBlob, showToast]);
-
-  const handleShareReference = useCallback(async () => {
-    if (!referenceDoc) return;
-    setIsExportingRef(true);
-    try {
-      const result = await buildReferenceBlob();
-      if (!result) return;
-      const status = await shareDocxFile(result.blob, result.outName);
-      if (status === 'shared') showToast(`Shared ${result.outName}`);
-      else if (status === 'unsupported') {
-        downloadBlob(result.blob, result.outName);
-        showToast(`Downloaded ${result.outName}`);
-      }
-    } catch {
-      showToast('Could not share reference .docx file.');
-    } finally {
-      setIsExportingRef(false);
-    }
-  }, [referenceDoc, buildReferenceBlob, showToast]);
-
-  const enabledEditCount = occurrences.filter((o) => o.enabled).length;
+  const handleReset = useCallback(() => {
+    setSourceDoc(null);
+    setOccurrences([]);
+    setErrorMessage(null);
+    setPreviewMode('formatted');
+  }, []);
 
   return (
-    <div className="min-h-screen flex flex-col bg-canvas text-ink pb-16 md:pb-0">
+    <div className="min-h-screen flex flex-col bg-canvas text-ink">
       <TopBar
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        onDownload={handleDownloadSource}
-        canDownload={Boolean(sourceDoc)}
-        isExporting={isExportingSource}
+        hasDocument={Boolean(sourceDoc)}
+        isExporting={isExporting}
+        onReset={handleReset}
+        onImportClick={triggerFilePicker}
+        onDownload={handleDownload}
       />
       <OfflineNotice />
 
-      {isLoadingInitial ? (
-        <div className="flex-1 flex flex-col lg:flex-row">
-          <div className="hidden lg:block w-[372px] bg-surface border-r border-rule p-5 space-y-4">
-            <div className="h-4 w-24 bg-surface-muted rounded animate-pulse" />
-            <div className="h-14 w-full bg-surface-muted rounded animate-pulse" />
-            <div className="h-14 w-full bg-surface-muted rounded animate-pulse" />
-            <div className="pt-4 space-y-3">
-              <div className="h-4 w-28 bg-surface-muted rounded animate-pulse" />
-              <div className="h-5 w-4/5 bg-surface-muted rounded animate-pulse" />
-              <div className="h-5 w-3/4 bg-surface-muted rounded animate-pulse" />
-              <div className="h-5 w-5/6 bg-surface-muted rounded animate-pulse" />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".docx,.doc,.txt,.rtf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        className="sr-only"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void handleImportFile(file);
+          e.target.value = '';
+        }}
+      />
+
+      {!sourceDoc ? (
+        <main className="flex-1 px-4 sm:px-6 py-10 sm:py-16 flex flex-col items-center justify-center">
+          <div className="w-full max-w-[680px] space-y-6">
+            <div className="text-center space-y-2">
+              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+                Format a transcript in one tap
+              </h1>
+              <p className="text-sm text-ink-secondary max-w-lg mx-auto leading-relaxed">
+                Import a <span className="font-mono text-ink">.docx</span> transcript to strip
+                headers, footers, and speaker timestamps, bold every speaker label, apply text
+                fixes automatically, and download a clean file compatible with Microsoft Word and
+                Google Docs.
+              </p>
             </div>
-          </div>
-          <div className="flex-1 p-4 sm:p-8">
-            <div className="mx-auto max-w-[780px] bg-surface border border-rule rounded-sm p-8 sm:p-12 space-y-4">
-              <div className="h-4 w-3/4 bg-surface-muted rounded animate-pulse" />
-              <div className="h-4 w-full bg-surface-muted rounded animate-pulse" />
-              <div className="h-4 w-5/6 bg-surface-muted rounded animate-pulse" />
-              <div className="h-4 w-2/3 bg-surface-muted rounded animate-pulse" />
-            </div>
-          </div>
-        </div>
-      ) : activeTab === 'editor' ? (
-        <main className="flex-1 flex flex-col lg:flex-row min-h-0">
-          {/* Mobile pane switcher inside Editor */}
-          <div className="lg:hidden px-4 py-2.5 bg-surface border-b border-rule">
-            <div
-              role="tablist"
-              aria-label="Editor view"
-              className="grid grid-cols-2 gap-1 p-1 bg-surface-muted rounded-md"
+
+            <section
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={handleDrop}
+              className={`bg-surface border border-dashed rounded-lg p-8 sm:p-12 text-center transition-colors ${
+                isDragging ? 'border-accent bg-accent-soft/50' : 'border-rule-strong'
+              }`}
             >
+              <div className="mx-auto w-12 h-12 rounded-full bg-surface-muted flex items-center justify-center mb-4">
+                <FileText className="w-6 h-6 text-ink-secondary" aria-hidden="true" />
+              </div>
+
               <button
                 type="button"
-                role="tab"
-                aria-selected={mobileEditorPane === 'preview'}
-                onClick={() => setMobileEditorPane('preview')}
-                className={`min-h-[38px] text-xs font-medium rounded transition-colors cursor-pointer ${
-                  mobileEditorPane === 'preview'
-                    ? 'bg-surface text-ink shadow-xs'
-                    : 'text-ink-secondary'
-                }`}
+                onClick={triggerFilePicker}
+                disabled={isImporting}
+                className="min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold text-white bg-accent rounded-md hover:bg-accent-hover disabled:opacity-60 transition-colors cursor-pointer"
               >
-                Transcript preview
+                <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{isImporting ? 'Formatting file…' : 'Import .docx file'}</span>
               </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mobileEditorPane === 'controls'}
-                onClick={() => setMobileEditorPane('controls')}
-                className={`min-h-[38px] text-xs font-medium rounded transition-colors cursor-pointer tabular-nums ${
-                  mobileEditorPane === 'controls'
-                    ? 'bg-surface text-ink shadow-xs'
-                    : 'text-ink-secondary'
-                }`}
-              >
-                Options &amp; checks ({enabledEditCount})
-              </button>
+
+              <p className="text-xs text-ink-muted mt-3">
+                Or drag and drop your transcript file here. Everything is processed privately on your
+                device.
+              </p>
+
+              {errorMessage && (
+                <p role="alert" className="text-xs font-medium text-rose-700 mt-4">
+                  {errorMessage}
+                </p>
+              )}
+
+              <div className="mt-8 pt-6 border-t border-rule grid grid-cols-1 sm:grid-cols-3 gap-4 text-left text-xs">
+                <div>
+                  <div className="font-semibold text-ink">Speaker labels</div>
+                  <p className="text-ink-muted mt-1 leading-relaxed">
+                    <span className="font-mono text-ink-secondary">Speaker 1 (00:12):</span> becomes{' '}
+                    <strong className="text-ink">Speaker 1:</strong> inline.
+                  </p>
+                </div>
+                <div>
+                  <div className="font-semibold text-ink">Headers &amp; footers</div>
+                  <p className="text-ink-muted mt-1 leading-relaxed">
+                    Removes Word XML headers, footers, export banners, and page labels.
+                  </p>
+                </div>
+                <div>
+                  <div className="font-semibold text-ink">Automatic replacements</div>
+                  <p className="text-ink-muted mt-1 leading-relaxed font-mono">
+                    . But → , but · . So → , so · . And → , and · Yeah → Yes · yeah → yes
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            <AndroidInstallCard />
+          </div>
+        </main>
+      ) : (
+        <main className="flex-1 flex flex-col">
+          {/* Loaded file action bar */}
+          <div className="bg-surface border-b border-rule px-4 sm:px-6 py-3.5">
+            <div className="mx-auto max-w-[1160px] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h1 className="font-display text-base font-semibold text-ink truncate">
+                  {sourceDoc.fileName}
+                </h1>
+                <p className="text-xs text-ink-secondary tabular-nums mt-0.5">
+                  {sourceDoc.profile.speakerCount} turns
+                  <span aria-hidden="true"> · </span>
+                  {sourceDoc.strippedSections.length} headers/footers removed
+                  <span aria-hidden="true"> · </span>
+                  {occurrences.length} replacements applied
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div
+                  role="tablist"
+                  aria-label="Preview mode"
+                  className="inline-flex items-center gap-1 p-1 bg-surface-muted rounded-md"
+                >
+                  <button
+                    role="tab"
+                    type="button"
+                    aria-selected={previewMode === 'formatted'}
+                    onClick={() => setPreviewMode('formatted')}
+                    className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                      previewMode === 'formatted'
+                        ? 'bg-surface text-ink shadow-xs'
+                        : 'text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    Formatted
+                  </button>
+                  <button
+                    role="tab"
+                    type="button"
+                    aria-selected={previewMode === 'compare'}
+                    onClick={() => setPreviewMode('compare')}
+                    className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                      previewMode === 'compare'
+                        ? 'bg-surface text-ink shadow-xs'
+                        : 'text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    Before &amp; after
+                  </button>
+                </div>
+
+                <select
+                  aria-label="Export font family"
+                  value={fontPrefs.fontFamily}
+                  onChange={(e) =>
+                    setFontPrefs((prev) => ({
+                      ...prev,
+                      fontFamily: e.target.value as ExportFont,
+                    }))
+                  }
+                  className="h-9 px-2.5 text-xs bg-surface border border-rule-strong rounded-md text-ink cursor-pointer"
+                >
+                  {FONT_OPTIONS.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Export font size"
+                  value={fontPrefs.fontSize}
+                  onChange={(e) =>
+                    setFontPrefs((prev) => ({
+                      ...prev,
+                      fontSize: Number(e.target.value) as ExportFontSize,
+                    }))
+                  }
+                  className="h-9 px-2 text-xs bg-surface border border-rule-strong rounded-md text-ink tabular-nums cursor-pointer"
+                >
+                  {SIZE_OPTIONS.map((s) => (
+                    <option key={s} value={s}>
+                      {s} pt
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={triggerFilePicker}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-ink bg-surface border border-rule-strong rounded-md hover:bg-surface-muted transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Import another</span>
+                </button>
+
+                {canShare && (
+                  <button
+                    type="button"
+                    onClick={handleShare}
+                    disabled={isExporting}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-accent bg-accent-soft border border-accent/25 rounded-md hover:bg-accent/15 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Share</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  disabled={isExporting}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-accent rounded-md hover:bg-accent-hover disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer lg:hidden"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{isExporting ? 'Exporting…' : 'Download .docx'}</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className={mobileEditorPane === 'controls' ? 'block' : 'hidden lg:block'}>
-            <ControlRail
-              sourceDoc={sourceDoc}
-              referenceDoc={referenceDoc}
-              options={options}
-              occurrences={occurrences}
-              activeOccurrenceId={activeOccurrenceId}
-              onUploadSource={handleUploadSource}
-              onUploadReference={handleUploadReference}
-              onUpdateOptions={handleUpdateOptions}
-              onToggleOccurrence={handleToggleOccurrence}
-              onToggleRuleGroup={handleToggleRuleGroup}
-              onToggleAllOccurrences={handleToggleAllOccurrences}
-              onJumpToOccurrence={handleJumpToOccurrence}
-              onOpenFilesTab={() => setActiveTab('files')}
-            />
-          </div>
+          {errorMessage && (
+            <div className="mx-auto w-full max-w-[820px] px-4 sm:px-6 pt-4">
+              <p
+                role="alert"
+                className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-md px-4 py-2.5"
+              >
+                {errorMessage}
+              </p>
+            </div>
+          )}
 
-          <div
-            className={`flex-1 min-w-0 flex flex-col ${
-              mobileEditorPane === 'preview' ? 'flex' : 'hidden lg:flex'
-            }`}
-          >
+          <div className="flex-1 px-4 sm:px-6 py-6 sm:py-8">
             <DocumentSheet
               sourceDoc={sourceDoc}
-              referenceDoc={referenceDoc}
               options={options}
               occurrences={occurrences}
               previewMode={previewMode}
-              onPreviewModeChange={setPreviewMode}
-              activeOccurrenceId={activeOccurrenceId}
-              onToggleOccurrence={handleToggleOccurrence}
-              onToggleRestoreSection={handleToggleRestoreSection}
-              onDownloadReference={handleDownloadReference}
-              isExportingRef={isExportingRef}
             />
           </div>
         </main>
-      ) : activeTab === 'review' ? (
-        <ReviewTable
-          occurrences={occurrences}
-          onToggleOccurrence={handleToggleOccurrence}
-          onToggleRuleGroup={handleToggleRuleGroup}
-          onToggleAllOccurrences={handleToggleAllOccurrences}
-          onInspectInEditor={handleInspectInEditor}
-        />
-      ) : (
-        <FilesView
-          sourceDoc={sourceDoc}
-          referenceDoc={referenceDoc}
-          onUploadSource={handleUploadSource}
-          onUploadReference={handleUploadReference}
-          onDownloadSource={handleDownloadSource}
-          onDownloadReference={handleDownloadReference}
-          onShareSource={handleShareSource}
-          onShareReference={handleShareReference}
-          isExportingSource={isExportingSource}
-          isExportingRef={isExportingRef}
-        />
       )}
 
       {toastMessage && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 md:bottom-5 inset-x-4 md:inset-x-auto md:right-5 z-50 bg-ink text-white text-xs font-medium px-4 py-2.5 rounded-md shadow-md text-center md:text-left"
+          className="fixed bottom-5 inset-x-4 sm:inset-x-auto sm:right-5 z-50 bg-ink text-white text-xs font-medium px-4 py-2.5 rounded-md shadow-md text-center sm:text-left"
         >
           {toastMessage}
         </div>
