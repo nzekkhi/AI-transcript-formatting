@@ -275,8 +275,9 @@ export default function App() {
                 <div>
                   <div className="font-semibold text-ink">Automatic replacements</div>
                   <p className="text-ink-muted mt-1 leading-relaxed font-mono">
-                    . But → , but · . So → , so · . And → , and · Yeah → Yes · yeah → yes · removes
-                    &ldquo;, you know,&rdquo; &amp; sentence-start &ldquo;You know, &rdquo;
+                    . But → , but · . So → , so · . And → , and · Yeah → Yes · yeah → yes · … /
+                    ... → -- · removes &ldquo;, you know,&rdquo; &amp; sentence-start &ldquo;You
+                    know, &rdquo;
                   </p>
                 </div>
               </div>

@@ -30,6 +30,7 @@ const RULE_PATTERNS: Array<{
   { id: 'low-yeah', regex: /\byeah\b/g, replace: 'yes' },
   { id: 'comma-you-know', regex: /, you know,/g, replace: '' },
   { id: 'start-you-know', regex: /(^|[.!?]\s+)(You know, )/g, replace: '', prefixGroup: true },
+  { id: 'ellipsis', regex: /\u2026|\.\.\./g, replace: '--' },
 ];
 
 const BOILERPLATE_PATTERNS: RegExp[] = [
@@ -559,8 +560,13 @@ export function findReplacementOccurrences(
       }
     }
 
-    matchesInUtterance.sort((a, b) => a.startOffset - b.startOffset);
-    occurrences.push(...matchesInUtterance);
+    matchesInUtterance.sort((a, b) => a.startOffset - b.startOffset || b.endOffset - a.endOffset);
+    let cursor = 0;
+    for (const occ of matchesInUtterance) {
+      if (occ.startOffset < cursor) continue;
+      occurrences.push(occ);
+      cursor = occ.endOffset;
+    }
   }
 
   return occurrences;

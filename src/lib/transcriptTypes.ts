@@ -5,7 +5,8 @@ export type ReplacementRuleId =
   | 'cap-yeah'
   | 'low-yeah'
   | 'comma-you-know'
-  | 'start-you-know';
+  | 'start-you-know'
+  | 'ellipsis';
 
 export interface ReplacementRuleDef {
   id: ReplacementRuleId;
@@ -64,6 +65,13 @@ export const REPLACEMENT_RULES: ReplacementRuleDef[] = [
     replace: '',
     label: 'You know,  → (removed)',
     description: 'Sentence start including space after comma',
+  },
+  {
+    id: 'ellipsis',
+    find: '… / ...',
+    replace: '--',
+    label: '… / ... → --',
+    description: 'Single ellipsis character or three consecutive dots',
   },
 ];
 
