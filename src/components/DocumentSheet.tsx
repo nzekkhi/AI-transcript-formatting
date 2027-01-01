@@ -94,7 +94,7 @@ export function DocumentSheet({
                     {ruleBreakdown.map((rule) => (
                       <span key={rule.id} className="tabular-nums">
                         <span className="font-mono text-ink">
-                          {rule.find} → {rule.replace}
+                          {rule.find} → {rule.replace || '(removed)'}
                         </span>{' '}
                         ({rule.count})
                       </span>

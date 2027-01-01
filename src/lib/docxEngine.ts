@@ -17,12 +17,19 @@ import {
   TranscriptUtterance,
 } from './transcriptTypes';
 
-const RULE_PATTERNS: Array<{ id: ReplacementRuleId; regex: RegExp; replace: string }> = [
+const RULE_PATTERNS: Array<{
+  id: ReplacementRuleId;
+  regex: RegExp;
+  replace: string;
+  prefixGroup?: boolean;
+}> = [
   { id: 'dot-but', regex: /\. But\b/g, replace: ', but' },
   { id: 'dot-so', regex: /\. So\b/g, replace: ', so' },
   { id: 'dot-and', regex: /\. And\b/g, replace: ', and' },
   { id: 'cap-yeah', regex: /\bYeah\b/g, replace: 'Yes' },
   { id: 'low-yeah', regex: /\byeah\b/g, replace: 'yes' },
+  { id: 'comma-you-know', regex: /, you know,/g, replace: '' },
+  { id: 'start-you-know', regex: /(^|[.!?]\s+)(You know, )/g, replace: '', prefixGroup: true },
 ];
 
 const BOILERPLATE_PATTERNS: RegExp[] = [
@@ -522,8 +529,10 @@ export function findReplacementOccurrences(
       rule.regex.lastIndex = 0;
       let match: RegExpExecArray | null;
       while ((match = rule.regex.exec(utt.body)) !== null) {
-        const startOffset = match.index;
-        const endOffset = startOffset + match[0].length;
+        const prefixLen = rule.prefixGroup && match[1] ? match[1].length : 0;
+        const matchedText = rule.prefixGroup && match[2] ? match[2] : match[0];
+        const startOffset = match.index + prefixLen;
+        const endOffset = startOffset + matchedText.length;
         const contextStart = Math.max(0, startOffset - 42);
         const contextEnd = Math.min(utt.body.length, endOffset + 48);
 
@@ -541,7 +550,7 @@ export function findReplacementOccurrences(
           speakerDisplay: utt.speakerName ?? 'Text',
           startOffset,
           endOffset,
-          matchText: match[0],
+          matchText: matchedText,
           replacementText: rule.replace,
           contextBefore,
           contextAfter,

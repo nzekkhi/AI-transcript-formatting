@@ -1,4 +1,11 @@
-export type ReplacementRuleId = 'dot-but' | 'dot-so' | 'dot-and' | 'cap-yeah' | 'low-yeah';
+export type ReplacementRuleId =
+  | 'dot-but'
+  | 'dot-so'
+  | 'dot-and'
+  | 'cap-yeah'
+  | 'low-yeah'
+  | 'comma-you-know'
+  | 'start-you-know';
 
 export interface ReplacementRuleDef {
   id: ReplacementRuleId;
@@ -43,6 +50,20 @@ export const REPLACEMENT_RULES: ReplacementRuleDef[] = [
     replace: 'yes',
     label: 'yeah → yes',
     description: 'Whole word, lowercase yeah',
+  },
+  {
+    id: 'comma-you-know',
+    find: ', you know,',
+    replace: '',
+    label: ', you know, → (removed)',
+    description: 'Exact mid-sentence filler phrase',
+  },
+  {
+    id: 'start-you-know',
+    find: 'You know, ',
+    replace: '',
+    label: 'You know,  → (removed)',
+    description: 'Sentence start including space after comma',
   },
 ];
 
